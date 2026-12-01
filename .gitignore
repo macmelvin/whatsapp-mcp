@@ -1,3 +1,16 @@
 *.db
 claude_desktop_config.json
 whatsapp.log
+# Local data, logs and build output (never commit)
+whatsapp-bridge/store/
+whatsapp-bridge-2/store/
+*.log
+pair-code.txt
+_nova_import/
+*.orig
+*.before-*
+*.bak*
+__pycache__/
+.python-version
+whatsapp-bridge/whatsapp-bridge
+whatsapp-bridge-2/whatsapp-bridge

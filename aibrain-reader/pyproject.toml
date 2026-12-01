@@ -1,0 +1,6 @@
+[project]
+name = "aibrain-reader"
+version = "0.1.0"
+description = "Read-only MCP server for Melvin's AI-Brain folder"
+requires-python = ">=3.11"
+dependencies = ["mcp[cli]>=1.6.0,<2"]
