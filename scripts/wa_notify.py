@@ -16,6 +16,7 @@ Usage:
   wa_notify.py              normal run (what launchd calls every minute)
   wa_notify.py --dry-run    print what would be sent; no notifications, no state change
   wa_notify.py --test       send one test notification and exit
+  wa_notify.py --loop       run forever, checking every POLL_SECONDS (5); used by launchd
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -40,6 +42,7 @@ STATE_DIR = Path(
 STATE = STATE_DIR / "state.json"
 INCLUDE_GROUPS = os.environ.get("WA_NOTIFY_GROUPS", "1") == "1"
 MAX_PER_RUN = 5
+POLL_SECONDS = int(os.environ.get("WA_NOTIFY_POLL", "5"))
 PREVIEW = 100
 # Same group muted in scripts/wa_check.py.
 MUTED = {"6587565668-1621651733@g.us"}
@@ -189,4 +192,12 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    if "--loop" in sys.argv:
+        # Long-running mode for launchd (KeepAlive): check every POLL_SECONDS.
+        while True:
+            try:
+                main([])
+            except Exception as e:  # keep the loop alive; the error goes to the log
+                print(f"error: {e}", file=sys.stderr)
+            time.sleep(POLL_SECONDS)
     sys.exit(main(sys.argv[1:]))
