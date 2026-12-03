@@ -70,6 +70,32 @@ def incoming_since(con: sqlite3.Connection, since: str):
     return con.execute(sql, [since, *[f"%{s}" for s in CHAT_SUFFIXES]]).fetchall()
 
 
+def chat_activity_since(con: sqlite3.Connection, since: str):
+    """Chats whose last-activity time moved past `since` but have no stored message at that time.
+
+    The bridge updates a chat's last-message time before it checks whether the message
+    has readable text or media. A non-text message (template, list, button reply, ...)
+    therefore leaves a chat moved forward with no matching row in messages.
+    """
+    where = " OR ".join("c.jid LIKE ?" for _ in CHAT_SUFFIXES)
+    sql = f"""SELECT c.jid, c.name, c.last_message_time FROM chats c
+              WHERE c.last_message_time > ? AND ({where})
+              AND NOT EXISTS (SELECT 1 FROM messages m
+                              WHERE m.chat_jid = c.jid AND m.timestamp = c.last_message_time)
+              ORDER BY c.last_message_time"""
+    return con.execute(sql, [since, *[f"%{s}" for s in CHAT_SUFFIXES]]).fetchall()
+
+
+def latest_chat_activity(con: sqlite3.Connection, since: str | None) -> str | None:
+    where = " OR ".join("c.jid LIKE ?" for _ in CHAT_SUFFIXES)
+    floor = since or ""
+    row = con.execute(
+        f"SELECT max(c.last_message_time) FROM chats c WHERE c.last_message_time > ? AND ({where})",
+        [floor, *[f"%{s}" for s in CHAT_SUFFIXES]],
+    ).fetchone()
+    return row[0] or since
+
+
 def sender_name(con: sqlite3.Connection, wa_con: sqlite3.Connection | None, user: str) -> str:
     jids = (f"{user}@lid", f"{user}@s.whatsapp.net")
     for jid in jids:
@@ -153,9 +179,24 @@ def main(argv: list[str]) -> int:
             if not last or not last.get("ts"):
                 # First run: start from now, notify nothing.
                 ts = con.execute("SELECT max(timestamp) FROM messages").fetchone()[0]
-                new_state[account] = {"ts": ts, "seen": seen_keys_at(con, ts) if ts else []}
+                activity = latest_chat_activity(con, None)
+                new_state[account] = {"ts": ts, "seen": seen_keys_at(con, ts) if ts else [],
+                                      "activity": activity}
                 print(f"{account}: starting watermark at {ts}")
                 continue
+
+            # Unreadable messages: chat moved forward with no stored message (see chat_activity_since).
+            # A state file from before this check has no "activity" key: start it from now, no alerts.
+            if last.get("activity"):
+                for jid, name, _t in chat_activity_since(con, last["activity"]):
+                    if jid in MUTED:
+                        continue
+                    label = name or jid.split("@")[0]
+                    pending.append((f"{account} · {label}",
+                                    "New message, but its content couldn't be read"))
+                activity = latest_chat_activity(con, last["activity"])
+            else:
+                activity = latest_chat_activity(con, None)
 
             rows = incoming_since(con, last["ts"])
             seen = set(last.get("seen", []))
@@ -171,7 +212,7 @@ def main(argv: list[str]) -> int:
             new_seen = sorted(f"{r[1]}|{r[0]}" for r in rows if r[5] == new_ts)
             if new_ts == last["ts"]:
                 new_seen = sorted(set(new_seen) | seen)
-            new_state[account] = {"ts": new_ts, "seen": new_seen}
+            new_state[account] = {"ts": new_ts, "seen": new_seen, "activity": activity}
         finally:
             con.close()
             if wa_con is not None:
